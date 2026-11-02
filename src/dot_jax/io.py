@@ -36,15 +36,17 @@ class MeasurementList(NamedTuple):
     SNIRF ``dataType`` codes of interest:
 
     - ``1``   Continuous Wave (raw amplitude)
-    - ``51`` / ``52``  Frequency Domain (amplitude / phase)
-    - ``101`` Time Domain — Gated (each row is one photon-count gate)
-    - ``201`` Time Domain — Moments (each row is one moment order)
+    - ``101`` / ``102``  Frequency Domain (AC amplitude / phase)
+    - ``201`` Time Domain — Gated (each row is one photon-count gate)
+    - ``301`` Time Domain — Moments (each row is one moment order)
     - ``99999`` Processed (e.g. HbO/HbR concentration)
 
-    For ``dataType == 201``, ``data_type_index`` gives the moment order
-    (1 = m0, 2 = m1, 3 = m2, …). For ``dataType == 101`` it selects a
-    gate in ``probe.timeDelay``. For ``dataType == 99999`` it selects the
-    processed-data label. For CW (``dataType == 1``) it is unused.
+    For ``dataType == 301``, ``data_type_index`` is a 1-based index into
+    ``probe.momentOrders`` (see :attr:`SnirfData.moment_orders`); the
+    value found there is the moment order. For ``dataType == 201`` it
+    selects a gate in ``probe.timeDelay``. For ``dataType == 99999`` it
+    selects the processed-data label. For CW (``dataType == 1``) it is
+    unused.
     """
     source_index: np.ndarray       # (n_chan,) 1-based source indices
     detector_index: np.ndarray     # (n_chan,) 1-based detector indices
@@ -61,6 +63,7 @@ class SnirfData(NamedTuple):
     wavelengths: np.ndarray        # (n_wl,) wavelength list [nm]
     measurement_list: MeasurementList
     sampling_frequency: Optional[float]  # Hz, if available
+    moment_orders: Optional[np.ndarray] = None  # probe.momentOrders, TD-moment files only
 
 
 class BidsNirsRun(NamedTuple):
@@ -117,6 +120,9 @@ def read_snirf(path, nirs_idx=0, data_idx=0):
         source_pos = _read_positions(probe, "sourcePos")
         detector_pos = _read_positions(probe, "detectorPos")
         wavelengths = probe["wavelengths"][:]
+        moment_orders = None
+        if "momentOrders" in probe:
+            moment_orders = np.asarray(probe["momentOrders"][:]).ravel()
 
         # Sampling frequency (try several common locations)
         fs = None
@@ -134,6 +140,7 @@ def read_snirf(path, nirs_idx=0, data_idx=0):
         wavelengths=wavelengths,
         measurement_list=ml,
         sampling_frequency=fs,
+        moment_orders=moment_orders,
     )
 
 
@@ -416,15 +423,17 @@ def snirf_to_dot_jax(snirf_data, wavelength=None):
 
 # SNIRF dataType codes.
 SNIRF_DATATYPE_CW = 1
-SNIRF_DATATYPE_TD_GATED = 101
-SNIRF_DATATYPE_TD_MOMENTS = 201
+SNIRF_DATATYPE_FD_AMPLITUDE = 101
+SNIRF_DATATYPE_FD_PHASE = 102
+SNIRF_DATATYPE_TD_GATED = 201
+SNIRF_DATATYPE_TD_MOMENTS = 301
 
 
 def snirf_td_moments(snirf_data, *, moment_orders=(0, 1, 2)):
     """Extract time-domain DTOF moments from a SNIRF file.
 
     TD-fNIRS devices such as Kernel Flow 2 store moments with
-    ``dataType == 201``. Each SNIRF channel carries a single
+    ``dataType == 301``. Each SNIRF channel carries a single
     ``(src, det, wavelength, moment_order)`` tuple; this function groups
     them so downstream code can select e.g. "m0 at 690 nm" as one vector.
 
@@ -433,10 +442,13 @@ def snirf_td_moments(snirf_data, *, moment_orders=(0, 1, 2)):
     snirf_data : SnirfData
         Output of :func:`read_snirf` for a TD SNIRF file.
     moment_orders : tuple of int, default ``(0, 1, 2)``
-        The SNIRF ``dataTypeIndex`` values to extract. Index 1 maps to
-        moment order 0 (total photon count), 2 → order 1 (mean time-of-
-        flight), 3 → order 2 (variance), matching the 1-based SNIRF
-        convention. Pass ``(0, 1, 2)`` for m0/m1/m2.
+        Moment orders to extract, in output axis order: 0 = total photon
+        count, 1 = mean time-of-flight, 2 = variance. Each channel's
+        order is looked up as ``probe.momentOrders[dataTypeIndex - 1]``
+        per the SNIRF spec. Kernel Flow 2 exports ``momentOrders ==
+        [1, 0, 2]``, so ``dataTypeIndex`` alone is *not* the order. If
+        the file lacks ``probe.momentOrders`` the reader falls back to
+        ``dataTypeIndex - 1``.
 
     Returns
     -------
@@ -469,9 +481,22 @@ def snirf_td_moments(snirf_data, *, moment_orders=(0, 1, 2)):
     src_idx = ml.source_index[td_cols] - 1
     det_idx = ml.detector_index[td_cols] - 1
     wl_idx = ml.wavelength_index[td_cols] - 1
-    # SNIRF dataTypeIndex is 1-based for moment order (1→m0, 2→m1, …).
-    # Translate to 0-based moment order.
-    ord_arr = ml.data_type_index[td_cols] - 1
+    # SNIRF dataTypeIndex is a 1-based index into probe.momentOrders, whose
+    # entries are the actual moment orders (exponents). Kernel Flow 2 writes
+    # momentOrders = [1, 0, 2], so naively using dataTypeIndex - 1 would
+    # swap m0 and m1. Fall back to dataTypeIndex - 1 only if the probe
+    # omits momentOrders (which the spec requires for dataType 301).
+    dti = ml.data_type_index[td_cols]
+    if snirf_data.moment_orders is not None:
+        table = np.asarray(snirf_data.moment_orders)
+        if dti.min() < 1 or dti.max() > table.size:
+            raise ValueError(
+                f"dataTypeIndex values span [{dti.min()}, {dti.max()}] but "
+                f"probe.momentOrders has only {table.size} entries."
+            )
+        ord_arr = np.rint(table[dti - 1]).astype(int)
+    else:
+        ord_arr = dti - 1
 
     # Group channels by (src, det, wl). Every such triple should have
     # one entry per requested moment order.

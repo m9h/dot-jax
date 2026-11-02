@@ -216,12 +216,25 @@ from dot_jax.io import snirf_td_moments
 
 def _write_td_moment_snirf(path, n_time=10, n_src=2, n_det=2,
                            wavelengths=(690.0, 905.0),
-                           moment_orders=(0, 1, 2)):
-    """Write a minimal SNIRF v1.1 file with dataType==201 TD-moment channels.
+                           moment_orders=(0, 1, 2),
+                           probe_moment_orders=None):
+    """Write a minimal SNIRF v1.1 file with dataType==301 TD-moment channels.
 
     Each (src, det, wavelength) triple has one channel per moment order,
-    matching the Kernel Flow 2 TD-fNIRS export convention.
+    matching the Kernel Flow 2 TD-fNIRS export convention. Per the SNIRF
+    spec, ``dataTypeIndex`` is a 1-based index into ``probe.momentOrders``,
+    whose entries are the moment orders themselves.
+
+    ``probe_moment_orders`` sets the order of ``probe.momentOrders``. It
+    defaults to Kernel's permuted ``[1, 0, 2]`` (restricted to the orders
+    present) so that any reader that assumes ``dataTypeIndex - 1`` is the
+    moment order is caught by the tests.
     """
+    if probe_moment_orders is None:
+        probe_moment_orders = [o for o in (1, 0, 2) if o in moment_orders]
+    probe_moment_orders = list(probe_moment_orders)
+    assert set(probe_moment_orders) == set(moment_orders)
+
     with h5py.File(path, "w") as f:
         nirs = f.create_group("nirs1")
         probe = nirs.create_group("probe")
@@ -230,6 +243,8 @@ def _write_td_moment_snirf(path, n_time=10, n_src=2, n_det=2,
         probe.create_dataset("sourcePos3D", data=src_pos)
         probe.create_dataset("detectorPos3D", data=det_pos)
         probe.create_dataset("wavelengths", data=np.asarray(wavelengths, dtype=np.float64))
+        probe.create_dataset("momentOrders",
+                             data=np.asarray(probe_moment_orders, dtype=np.float64))
 
         data_grp = nirs.create_group("data1")
         channels = []
@@ -237,7 +252,8 @@ def _write_td_moment_snirf(path, n_time=10, n_src=2, n_det=2,
             for d in range(n_det):
                 for w in range(len(wavelengths)):
                     for o in moment_orders:
-                        channels.append((s + 1, d + 1, w + 1, 201, o + 1))
+                        dti = probe_moment_orders.index(o) + 1
+                        channels.append((s + 1, d + 1, w + 1, 301, dti))
         n_ch = len(channels)
         rng = np.random.default_rng(0)
         ts = rng.standard_normal((n_time, n_ch)).astype(np.float64)
@@ -255,7 +271,64 @@ def _write_td_moment_snirf(path, n_time=10, n_src=2, n_det=2,
 
 
 class TestSnirfTdMoments:
-    """Extract TD moments (dataType == 201) from a SNIRF file."""
+    """Extract TD moments (dataType == 301) from a SNIRF file."""
+
+    def test_moment_orders_follow_probe_table(self, tmp_path):
+        """dataTypeIndex indexes probe.momentOrders; it is not the order.
+
+        With Kernel's momentOrders = [1, 0, 2], the channel with
+        dataTypeIndex == 1 is m1, and dataTypeIndex == 2 is m0. Confirm the
+        reader lands each column on the correct output axis.
+        """
+        path = tmp_path / "td.snirf"
+        _write_td_moment_snirf(path, n_time=4, n_src=1, n_det=1,
+                               wavelengths=(690.0,),
+                               moment_orders=(0, 1, 2),
+                               probe_moment_orders=(1, 0, 2))
+
+        snirf = read_snirf(path)
+        npt.assert_array_equal(snirf.moment_orders, [1.0, 0.0, 2.0])
+        out = snirf_td_moments(snirf, moment_orders=(0, 1, 2))
+
+        ml = snirf.measurement_list
+        raw = np.asarray(snirf.data)
+        col_for_dti = {int(ml.data_type_index[i]): i for i in range(raw.shape[1])}
+        # dataTypeIndex 2 -> momentOrders[1] == 0 -> output axis 0 (m0)
+        npt.assert_array_equal(np.asarray(out["moments"][:, 0, 0]), raw[:, col_for_dti[2]])
+        # dataTypeIndex 1 -> momentOrders[0] == 1 -> output axis 1 (m1)
+        npt.assert_array_equal(np.asarray(out["moments"][:, 0, 1]), raw[:, col_for_dti[1]])
+        # dataTypeIndex 3 -> momentOrders[2] == 2 -> output axis 2 (m2)
+        npt.assert_array_equal(np.asarray(out["moments"][:, 0, 2]), raw[:, col_for_dti[3]])
+
+    def test_fallback_without_probe_table(self, tmp_path):
+        """A file lacking probe.momentOrders falls back to dataTypeIndex - 1."""
+        path = tmp_path / "td_nolookup.snirf"
+        _write_td_moment_snirf(path, n_time=4, n_src=1, n_det=1,
+                               wavelengths=(690.0,),
+                               moment_orders=(0, 1, 2),
+                               probe_moment_orders=(0, 1, 2))
+        with h5py.File(path, "a") as f:
+            del f["nirs1/probe/momentOrders"]
+
+        snirf = read_snirf(path)
+        assert snirf.moment_orders is None
+        out = snirf_td_moments(snirf, moment_orders=(0, 1, 2))
+        assert out["moments"].shape == (4, 1, 3)
+
+    def test_rejects_td_gated_as_moments(self, tmp_path):
+        """dataType 201 is TD-gated, not TD-moments; it must not be accepted."""
+        path = tmp_path / "gated.snirf"
+        _write_td_moment_snirf(path, n_time=4, n_src=1, n_det=1,
+                               wavelengths=(690.0,), moment_orders=(0, 1, 2))
+        with h5py.File(path, "a") as f:
+            dg = f["nirs1/data1"]
+            for k in dg:
+                if k.startswith("measurementList"):
+                    dg[k]["dataType"][()] = np.int32(201)
+
+        snirf = read_snirf(path)
+        with pytest.raises(ValueError, match="no TD-moment channels"):
+            snirf_td_moments(snirf)
 
     def test_basic_shape(self, tmp_path):
         path = tmp_path / "td.snirf"
@@ -315,7 +388,7 @@ class TestSnirfTdMoments:
             ml.create_dataset("sourceIndex", data=np.int32(1))
             ml.create_dataset("detectorIndex", data=np.int32(1))
             ml.create_dataset("wavelengthIndex", data=np.int32(1))
-            ml.create_dataset("dataType", data=np.int32(1))  # CW, not 201.
+            ml.create_dataset("dataType", data=np.int32(1))  # CW, not 301.
 
         snirf = read_snirf(path)
         with pytest.raises(ValueError, match="no TD-moment channels"):
