@@ -47,8 +47,8 @@ dependencies = [
 
 [project.optional-dependencies]
 mesh = ["iso2mesh>=0.5.0"]
-test = ["pytest>=7.0", "scipy>=1.10", "redbirdpy>=0.2.0"]
-dev = ["pytest>=7.0", "scipy>=1.10", "redbirdpy>=0.2.0", "pytest-cov>=4.0"]
+test = ["pytest>=7.0", "scipy>=1.10", "redbirdpy>=0.6.0", "scikit-image>=0.22", "nibabel>=5.0", "nilearn>=0.10"]
+dev = ["pytest>=7.0", "scipy>=1.10", "redbirdpy>=0.6.0", "scikit-image>=0.22", "nibabel>=5.0", "nilearn>=0.10", "pytest-cov>=4.0"]
 docs = ["sphinx>=7.0", "sphinx-rtd-theme>=2.0", "numpydoc>=1.6", "myst-parser>=2.0", "sphinx-autodoc-typehints>=1.25"]
 
 [tool.hatch.build.targets.wheel]
