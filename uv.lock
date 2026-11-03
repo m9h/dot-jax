@@ -633,7 +633,7 @@ wheels = [
 
 [[package]]
 name = "iso2mesh"
-version = "0.5.5"
+version = "0.6.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "bjdata" },
@@ -641,9 +641,9 @@ dependencies = [
     { name = "matplotlib" },
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/0d/6b/5968c80cc972160c4c9caf6b2de1f1ae5805a5e0fd4a6c1aa74ab3d08501/iso2mesh-0.5.5.tar.gz", hash = "sha256:eb12b13e7d499e36072dd50ecaa4c148c9fddd3dde8a7a469685ed9b07ca76af", size = 133173, upload-time = "2026-02-12T22:10:16.147Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/7f/18/176b2d3e34a4aabf4ff713fba7591e539badf8b4d144694b94878547cbde/iso2mesh-0.6.7.tar.gz", hash = "sha256:79389907d9fae04da5651c22a8a4cb6ff1da31d33c2b427eb89822f9d2b3df72", size = 144014, upload-time = "2026-10-23T22:36:28.239Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/73/90/bdfbd951b8ae4d4c7f125aef038d5f5f5402ec6e503f3e5d16644baa3e46/iso2mesh-0.5.5-py2.py3-none-any.whl", hash = "sha256:edf1f59f052fc6a1709365bb78b4c0f20dbd724406bc2abd32f31be19fa64d05", size = 134110, upload-time = "2026-02-12T22:10:15.019Z" },
+    { url = "https://files.pythonhosted.org/packages/7e/6b/3955b713c39c452a66e3f01d81927ee3ac7b971d7d2c92019555f8199a51/iso2mesh-0.6.7-py2.py3-none-any.whl", hash = "sha256:1bb8d38faad189bf107f16782c69670880c929585db8e3f73e0159effd2d0c67", size = 144132, upload-time = "2026-10-23T22:36:27.081Z" },
 ]
 
 [[package]]
@@ -710,14 +710,14 @@ wheels = [
 
 [[package]]
 name = "jdata"
-version = "0.9.4"
+version = "0.9.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "numpy" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/b6/73/1f0ef2d386de27994a41f094105e39074469a236666515414237eff33cc0/jdata-0.9.4.tar.gz", hash = "sha256:c4bc5570288b79366191bbec0de0c4ba4ee30249f30e7a758bbe6132eb4f5a42", size = 131711, upload-time = "2026-03-02T04:01:57.768Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/9e/1e/3e7a3901df05f8ff5928c1ec349af59e1274bcbac89cd6f6ac2e5a82390e/jdata-0.9.5.tar.gz", hash = "sha256:d2da18d03e3d8c32b7788311e12621795f107465da8087500592cf92af393a86", size = 131655, upload-time = "2026-06-12T04:36:00.025Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/c2/26/005f2ed44a1b358e44f93b2da23ff037ec38ed482b7860738cb8e2454d6d/jdata-0.9.4-py3-none-any.whl", hash = "sha256:739b8cb5b5d99822e28e648689fc65920a0780bdb4913e55dc1cf03260850b5f", size = 103834, upload-time = "2026-03-02T04:01:56.632Z" },
+    { url = "https://files.pythonhosted.org/packages/ba/99/a462fedcae72c85a1011bf6e5d9df9382d4f4e1770d093c6a7b562495e3a/jdata-0.9.5-py3-none-any.whl", hash = "sha256:ff46d71128e37006df5e917d2b4ee166d4fddcfebac987dcb61d9f00d3d6d47a", size = 103772, upload-time = "2026-06-12T04:35:58.753Z" },
 ]
 
 [[package]]
