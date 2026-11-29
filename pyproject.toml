@@ -47,6 +47,7 @@ dependencies = [
 
 [project.optional-dependencies]
 mesh = ["iso2mesh>=0.5.0"]
+cuda13 = ["jax[cuda13]>=0.9"]   # GPU build, e.g. for the GB10 of a DGX Spark (aarch64 and x86_64 wheels)
 test = ["pytest>=7.0", "scipy>=1.10", "redbirdpy>=0.6.0", "scikit-image>=0.22", "nibabel>=5.0", "nilearn>=0.10"]
 dev = ["pytest>=7.0", "scipy>=1.10", "redbirdpy>=0.6.0", "scikit-image>=0.22", "nibabel>=5.0", "nilearn>=0.10", "pytest-cov>=4.0"]
 docs = ["sphinx>=7.0", "sphinx-rtd-theme>=2.0", "numpydoc>=1.6", "myst-parser>=2.0", "sphinx-autodoc-typehints>=1.25"]

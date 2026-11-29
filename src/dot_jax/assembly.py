@@ -209,3 +209,81 @@ def assemble_system_cw(mesh, mua, musp, n_in=1.37, n_out=1.0):
     # when mua > 0 and musp > 0, ensuring a unique solution to the
     # CW diffusion equation.
     return K + M + C
+
+
+def assemble_system_cw_sparse(mesh, mua, musp, n_in=1.37, n_out=1.0):
+    """Assemble the CW system matrix A = K + M + C as a scipy sparse matrix.
+
+    Same element matrices as :func:`assemble_system_cw`, but assembled with
+    ``scipy.sparse`` so that head-sized meshes (tens of thousands of nodes
+    and more) fit in memory and can be factorised with a sparse direct
+    solver. This path is numpy/scipy only: it is neither jit-compiled nor
+    differentiable, and is meant for building large sensitivity matrices
+    offline.
+
+    Parameters
+    ----------
+    mesh : FEMMesh
+    mua : float or (ne,) — absorption coefficient (1/mm).
+    musp : float or (ne,) — reduced scattering coefficient (1/mm).
+    n_in : float — tissue refractive index.
+    n_out : float — external refractive index.
+
+    Returns
+    -------
+    A : (nn, nn) scipy.sparse.csc_matrix — symmetric positive definite.
+    """
+    import numpy as np
+    import scipy.sparse as sp
+
+    nn = mesh.nn
+    elem = np.asarray(mesh.elem)
+    face = np.asarray(mesh.face)
+    evol = np.asarray(mesh.evol, dtype=np.float64)
+    area = np.asarray(mesh.area, dtype=np.float64)
+    dd = np.asarray(mesh.deldotdel, dtype=np.float64)
+
+    def per_element(value, name):
+        value = np.asarray(value, dtype=np.float64).ravel()
+        if value.size == 1:
+            return np.full(mesh.ne, value[0])
+        if value.size != mesh.ne:
+            raise ValueError(f"{name} must be a scalar or a per-element (ne,) array")
+        return value
+
+    mua = per_element(mua, "mua")
+    musp = per_element(musp, "musp")
+
+    D = 1.0 / (3.0 * (mua + musp))
+    Reff = float(getreff(n_in, n_out))
+    bc_coeff = (1.0 - Reff) / (12.0 * (1.0 + Reff))
+
+    rows, cols, vals = [], [], []
+
+    def add(r, c, v, symmetric):
+        rows.append(r)
+        cols.append(c)
+        vals.append(v)
+        if symmetric:
+            rows.append(c)
+            cols.append(r)
+            vals.append(v)
+
+    k = 0
+    for i in range(4):
+        for j in range(i, 4):
+            # stiffness D_e * int grad(phi_i).grad(phi_j) + consistent mass
+            mass = mua * evol * (0.10 if i == j else 0.05)
+            add(elem[:, i], elem[:, j], D * dd[:, k] + mass, i != j)
+            k += 1
+    for i in range(3):
+        for j in range(i, 3):
+            add(face[:, i], face[:, j],
+                area * (bc_coeff if i == j else 0.5 * bc_coeff), i != j)
+
+    A = sp.coo_matrix(
+        (np.concatenate(vals), (np.concatenate(rows), np.concatenate(cols))),
+        shape=(nn, nn),
+    )
+    return A.tocsc()
+

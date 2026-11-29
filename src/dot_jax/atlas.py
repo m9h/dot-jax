@@ -15,6 +15,8 @@ Functions:
     fetch_mni152_seg: Fetch MNI152 tissue probability maps
     generate_head_mesh: Generate tetrahedral head mesh from atlas
     project_to_surface: Project optode positions to mesh surface
+    read_shells: Read nested tissue surfaces (e.g. PCAwarp individualised heads)
+    mesh_from_shells: Tetrahedral head mesh with tissue labels from nested surfaces
 """
 
 import numpy as np
@@ -154,6 +156,179 @@ def project_to_surface(mesh, positions):
     _, idx = tree.query(np.asarray(positions))
 
     return surface_nodes[idx]
+
+
+# =============================================================================
+# Head meshes from nested tissue surfaces
+# =============================================================================
+
+#: Shell names written by PCAwarp, outermost first.
+SHELLS = ("scalp", "skull", "csf", "cortex")
+
+
+def read_shells(path, shells=SHELLS):
+    """Read nested tissue surfaces, e.g. an individualised PCAwarp head.
+
+    The head-model individualisation of Harmening et al. (2026,
+    https://github.com/harmening/headmodel_individualization) estimates
+    four closed surfaces (outer scalp, outer skull, outer CSF, cortex) from
+    a photogrammetry scan or digitised optode positions and writes them as
+    ``pca_warped_bnd.npy`` and as ``pca_warped_<shell>.tri`` files.
+
+    Parameters
+    ----------
+    path : str — the ``.npy`` file, or the directory holding the ``.tri``
+        files.
+    shells : sequence of str — shell names, outermost first.
+
+    Returns
+    -------
+    surfaces : dict — ``{name: (pos, tri)}`` with ``pos`` (n, 3) float in
+        mm and ``tri`` (m, 3) 0-based int, ordered outermost first.
+
+    Notes
+    -----
+    The ``.npy`` file is a pickled dictionary. It is read with a restricted
+    unpickler that only accepts numpy arrays and plain containers, so an
+    untrusted file cannot run code.
+    """
+    import os
+
+    if os.path.isdir(path):
+        out = {name: _read_tri(os.path.join(path, f"pca_warped_{name}.tri"))
+               for name in shells}
+    else:
+        raw = _load_pickled_npy(path)
+        out = {name: raw[name] for name in shells}
+    return {name: (np.asarray(pos, dtype=np.float64)[:, :3],
+                   np.asarray(tri, dtype=np.int64)[:, :3])
+            for name, (pos, tri) in out.items()}
+
+
+def mesh_from_shells(surfaces, maxvol=8.0, method="tetgen"):
+    """Tetrahedral head mesh with tissue labels from nested closed surfaces.
+
+    Fills the space between consecutive surfaces with tetrahedra
+    (iso2mesh/TetGen) and labels every element by the number of surfaces
+    that enclose it: 1 for the outermost layer (scalp), 2 for the next
+    (skull), and so on. The innermost surface of a PCAwarp head is the
+    cortex envelope, so its interior is a single ``brain`` compartment.
+
+    Parameters
+    ----------
+    surfaces : dict or sequence — ``{name: (pos, tri)}`` as returned by
+        :func:`read_shells`, or a sequence of ``(pos, tri)``; outermost
+        first, ``tri`` 0-based.
+    maxvol : float — maximum element volume (mm^3).
+    method : str — iso2mesh meshing backend (default ``"tetgen"``).
+
+    Returns
+    -------
+    mesh : FEMMesh
+    label : (ne,) int — tissue label per element, 1 = outermost layer.
+
+    Examples
+    --------
+    >>> surfaces = read_shells("pca_warped_bnd.npy")
+    >>> mesh, label = mesh_from_shells(surfaces, maxvol=4.0)
+    >>> mua = np.array([0.0, 0.0191, 0.0136, 0.0026, 0.0186])[label]
+    """
+    import iso2mesh as i2m
+
+    if isinstance(surfaces, dict):
+        surfaces = list(surfaces.values())
+    surfaces = [(np.asarray(pos, dtype=np.float64), np.asarray(tri, dtype=np.int64))
+                for pos, tri in surfaces]
+
+    offsets = np.cumsum([0] + [len(pos) for pos, _ in surfaces[:-1]])
+    pos_all = np.vstack([pos for pos, _ in surfaces])
+    tri_all = np.vstack([tri + off for (_, tri), off in zip(surfaces, offsets)])
+
+    node, elem, _ = i2m.s2m(pos_all, tri_all + 1, 1.0, maxvol, method)
+    node = np.asarray(node, dtype=np.float64)[:, :3]
+    elem = np.asarray(elem)
+    region = elem[:, 4].astype(np.int64) if elem.shape[1] > 4 else np.zeros(len(elem), int)
+    elem = elem[:, :4].astype(np.int64)
+    if elem.min() == 1:
+        elem = elem - 1
+
+    v = node[elem]
+    vol = np.abs(np.einsum("ij,ij->i", np.cross(v[:, 1] - v[:, 0], v[:, 2] - v[:, 0]),
+                           v[:, 3] - v[:, 0])) / 6.0
+    keep = vol > 1e-12
+    elem, region, vol = elem[keep], region[keep], vol[keep]
+
+    # one probe point per meshed region: how many surfaces enclose it?
+    label = np.zeros(len(elem), dtype=np.int32)
+    for r in np.unique(region):
+        idx = np.flatnonzero(region == r)
+        probe = node[elem[idx[np.argmax(vol[idx])]]].mean(axis=0)
+        depth = sum(abs(_winding_number(probe, pos, tri)) > 0.5 for pos, tri in surfaces)
+        label[idx] = depth
+    inside = label > 0
+    elem, label = elem[inside], label[inside]
+
+    used = np.unique(elem)
+    remap = np.full(len(node), -1, dtype=np.int64)
+    remap[used] = np.arange(len(used))
+    mesh = FEMMesh.create(node[used], remap[elem].astype(np.int32))
+    if mesh.ne != len(label):
+        raise RuntimeError("degenerate elements were dropped; labels are misaligned")
+    return mesh, label
+
+
+def _winding_number(point, pos, tri):
+    """Winding number of a closed triangulated surface around a point
+    (van Oosterom & Strackee solid angles): +-1 inside, 0 outside."""
+    a, b, c = (pos[tri[:, k]] - point for k in range(3))
+    la, lb, lc = (np.linalg.norm(x, axis=1) for x in (a, b, c))
+    num = np.einsum("ij,ij->i", a, np.cross(b, c))
+    den = (la * lb * lc + np.einsum("ij,ij->i", a, b) * lc
+           + np.einsum("ij,ij->i", b, c) * la + np.einsum("ij,ij->i", c, a) * lb)
+    return float(np.sum(2.0 * np.arctan2(num, den)) / (4.0 * np.pi))
+
+
+def _read_tri(filename):
+    """Read an OpenMEEG ASCII ``.tri`` surface: (pos, 0-based tri)."""
+    with open(filename) as fid:
+        lines = fid.read().splitlines()
+    n_nodes = int(lines[0].split()[-1])
+    n_tris = int(lines[n_nodes + 1].split()[-1])
+    cols = slice(1, 4) if len(lines[1].split()) in (4, 7) else slice(0, 3)
+    pos = np.array([[float(x) for x in ln.split()[cols]] for ln in lines[1:n_nodes + 1]])
+    tri = np.array([[int(x) for x in ln.split()[:3]]
+                    for ln in lines[n_nodes + 2:n_nodes + 2 + n_tris]])
+    return pos, tri - tri.min()
+
+
+def _load_pickled_npy(path):
+    """Load a pickled ``.npy`` object, accepting numpy arrays and plain
+    containers only."""
+    import pickle
+
+    allowed = {
+        ("numpy.core.multiarray", "_reconstruct"), ("numpy._core.multiarray", "_reconstruct"),
+        ("numpy.core.multiarray", "scalar"), ("numpy._core.multiarray", "scalar"),
+        ("numpy", "ndarray"), ("numpy", "dtype"),
+        ("numpy.core.numeric", "_frombuffer"), ("numpy._core.numeric", "_frombuffer"),
+    }
+
+    class _Restricted(pickle.Unpickler):
+        def find_class(self, module, name):
+            if (module, name) in allowed:
+                return super().find_class(module, name)
+            raise pickle.UnpicklingError(f"refusing to load {module}.{name} from {path}")
+
+    with open(path, "rb") as fid:
+        version = np.lib.format.read_magic(fid)
+        if version == (1, 0):
+            _, _, dtype = np.lib.format.read_array_header_1_0(fid)
+        else:
+            _, _, dtype = np.lib.format.read_array_header_2_0(fid)
+        if not dtype.hasobject:
+            raise ValueError(f"{path} is not a pickled dictionary")
+        obj = _Restricted(fid).load()
+    return obj.item() if isinstance(obj, np.ndarray) else obj
 
 
 # =============================================================================

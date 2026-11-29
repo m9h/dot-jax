@@ -16,6 +16,17 @@ Or with `uv <https://github.com/astral-sh/uv>`_:
 
    uv pip install -e ".[test]"
 
+GPU
+---
+
+The default install pulls the CPU build of JAX. For an NVIDIA GPU with CUDA 13
+(for example the GB10 of a DGX Spark, aarch64 or x86_64) add the ``cuda13`` extra:
+
+.. code-block:: bash
+
+   uv pip install -e ".[test,cuda13]"
+   python -c "import jax; print(jax.devices())"   # [CudaDevice(id=0)]
+
 Dependencies
 ------------
 
