@@ -1,0 +1,15 @@
+# build products of tectonic
+*.pdf
+*.log
+*.aux
+*.out
+*.bbl
+*.blg
+# written by generate.py from results/*.json
+generated_values.tex
+generated_tables.tex
+/figures/
+# local caches of the experiments (large)
+cache/
+# knitr output of the superseded dot_jax.Rnw
+dot_jax.tex

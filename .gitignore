@@ -9,4 +9,4 @@ build/
 docs/_build/
 **/.DS_Store
 paper/cache/
-paper/*.tex
+paper/generated_*.tex

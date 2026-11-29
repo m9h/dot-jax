@@ -1,0 +1,69 @@
+{
+ "runs": [
+  "gpu",
+  "cpu4",
+  "gpu4"
+ ],
+ "pairs": {
+  "gpu vs cpu4": {
+   "sparse": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   },
+   "medium": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   },
+   "high": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   }
+  },
+  "gpu vs gpu4": {
+   "sparse": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   },
+   "medium": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   },
+   "high": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   }
+  },
+  "cpu4 vs gpu4": {
+   "sparse": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   },
+   "medium": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   },
+   "high": {
+    "max_abs_diff_mm": 0.0,
+    "differing": 0,
+    "entries": 33000,
+    "max_abs_diff_of_means_mm": 0.0
+   }
+  }
+ }
+}

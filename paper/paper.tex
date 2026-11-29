@@ -1,0 +1,819 @@
+% dot-jax manuscript.
+%
+% Working draft. Swap \documentclass for a venue style when targeting one.
+%
+% Build with  bash paper/build.sh . Every number, table and figure comes from
+% paper/generate.py, which reads the committed files in paper/results/. Do not
+% type a result into this file: add it to generate.py and use the macro.
+\documentclass[11pt]{article}
+
+\usepackage[margin=1in]{geometry}
+\usepackage{hyperref}
+\usepackage{url}
+\usepackage{graphicx}
+\graphicspath{{figures/}}
+\usepackage{booktabs}
+\usepackage{amsmath}
+\usepackage{newtxtext}
+\usepackage{newtxmath}
+\usepackage{multirow}
+\usepackage[numbers,sort&compress]{natbib}
+\usepackage[capitalize,noabbrev]{cleveref}
+\usepackage{xspace}
+
+\input{math_commands.tex}
+\input{generated_values}
+\input{generated_tables}
+
+\title{dot-jax: a differentiable finite-element toolbox\\ for diffuse optical
+  tomography, verified and applied\\ to spatially variant regularisation}
+\author{Morgan G.\ Hough}
+\date{Draft of \today}
+
+\begin{document}
+\sloppy
+\maketitle
+
+\begin{abstract}
+Open toolboxes for diffuse optical tomography (DOT) obtain the sensitivity of the
+measurements to tissue absorption from purpose-written adjoint or perturbation code.
+\dotjax is an open-source Python package that writes the finite-element diffusion
+model in JAX, so that derivatives with respect to optical properties and with respect
+to the parameters of the reconstruction come from automatic differentiation, and the
+same code runs on a CPU and on a GPU. This article describes the package, reports what
+a verification pass found, and uses the package on a published benchmark.
+\emph{Verification.} The system matrix agrees with redbirdpy to \verRedbird{}, and
+Jacobians from automatic differentiation agree with central differences to
+\verFdFull{} or better on three meshes. The same pass exposed defects that we report
+rather than hide: the commonly used nodal adjoint formula differs from the exact
+discrete derivative by up to \adjTotalMid{}\,\% in the total sensitivity of a channel
+at 2.5\,mm mesh spacing, the
+built-in atlas mesher produces spurious internal boundaries and has no scalp or
+skull, the time-domain solver is unstable on meshes finer than about 4\,mm, and the
+solution converges slowly to the analytical one near a point source.
+\emph{Replication.} On a Colin27 head with \headNodes{} nodes and three whole-head
+probes we reproduce the central finding of Harmening, Boas and von L\"uhmann on
+spatially variant regularisation: weakly sensed sources are localised better with a
+small second parameter and strongly sensed sources with a large one. The two regimes
+cross at sensitivity percentiles \sparseCross{}, \mediumCross{} and \highCross{} on
+the sparse, medium and high-density probe, against the published \sparseCrossPub{},
+\mediumCrossPub{} and \highCrossPub{}.
+\emph{Extension.} Regularisers fitted by gradient descent on a localisation loss
+lower the held-out mean localisation error by \sparseCurveVsPubGain{},
+\mediumCurveVsPubGain{} and \highCurveVsPubGain{}\,mm relative to the published
+selection rule. A grid search over the same parameters does equally well, so the gain
+comes from tuning both regularisation parameters together and not from the gradient.
+On the test machine the GPU runs the dense solves \gpuGainLo{} to \gpuGainHi{}
+times faster than its CPU with a tuned thread count, and is slower on small meshes.
+The package has not yet been validated on measured data.
+\end{abstract}
+
+% =====================================================================================
+\section{Introduction}
+\label{sec:introduction}
+
+Functional near-infrared spectroscopy measures changes in cerebral haemoglobin
+through the intact scalp~\cite{Jobsis1977noninvasive,Scholkmann2014review}. With
+dense, overlapping arrays of sources and detectors the measurements can be
+reconstructed into three-dimensional images, a technique known as diffuse optical
+tomography (DOT) or, for the densest arrays, high-density
+DOT~\cite{Zeff2007retinotopic,Eggebrecht2014mapping,Wheelock2019hddot}. Wearable
+time-domain systems now deliver such data outside the
+laboratory~\cite{Ban2022kernelflow}.
+
+Image reconstruction needs a model of light transport in the head and the
+sensitivity of every measurement to a change in absorption at every point of the
+tissue~\cite{Arridge1999inverse,Boas2001imaging}. Several mature open toolboxes
+provide both. NIRFAST and its successors~\cite{Dehghani2009nirfast,Jermyn2013nirfast,
+Doulgerakis2017realtime,Cao2025nirfasterff} and Toast++~\cite{Schweiger2014toast}
+solve the diffusion equation with finite elements. MCX and
+MMC~\cite{Fang2009mcx,Fang2010mmc} simulate photon transport by Monte Carlo.
+NeuroDOT~\cite{Eggebrecht2019neurodot} and Cedalion~\cite{Middell2026cedalion}
+build processing and reconstruction pipelines on top of such solvers. As far as we
+can tell from their documentation, all of them obtain sensitivities from routines
+written for that purpose: the adjoint product of a source field and a detector
+field~\cite{Arridge1995pmdf1}, or a perturbation or replay estimate in the Monte
+Carlo codes~\cite{Hayakawa2001perturbation,Yao2018replay}.
+
+Automatic differentiation (AD) offers another route, and it is not new in this
+field. Reverse-mode AD through finite-element and finite-difference solvers
+produced gradients for optical tomography more than two decades
+ago~\cite{Davies1997reverse,Roy1999truncated,Roy2001threedimensional,
+Klose1999iterative,Bluestone2001hemodynamics,Zhou2003spatial}. More recently,
+general finite-element libraries have been written in AD
+frameworks~\cite{Xue2023jaxfem}, a differentiable finite-element model has been used
+for fluorescence tomography~\cite{Zhao2026neufmt}, AD has been compared with
+hand-derived derivatives in electrical impedance tomography~\cite{Pombo2023eit},
+and learned and unrolled reconstructions have been trained through DOT forward
+models~\cite{Mozumder2022modelbased,Zhao2023unrolled}. Jacobians of the Monte Carlo
+codes have been cross-validated against each other~\cite{Hirvi2026jacobians}. We
+therefore make no claim of priority for differentiable DOT. The narrower statement
+we can support is this: we are not aware of a maintained open-source DOT toolbox in
+which the finite-element model is written in a general-purpose AD framework, so
+that derivatives with respect to spatially varying optical properties and with
+respect to reconstruction hyperparameters are available by composition, and in which
+the AD Jacobian is tested against the adjoint Jacobian of the same package.
+
+A second strand concerns the choice of regularisation. DOT reconstructions weight
+the penalty by sensitivity to counter the bias towards the
+surface~\cite{Pogue1999spatially,Culver2003volumetric,Dehghani2009depth}, and the
+weights of the penalty are chosen by the L-curve, generalised cross-validation, the
+U-curve, simplex search or a grid~\cite{Hansen1992lcurve,Golub1979gcv,
+Correia2009selection,ChamorroServent2011ucurve,Jagannath2012minimal,
+Prakash2013lsqr,Habermehl2014optimizing,Sun2017comprehensive}. Harmening, Boas
+and von L\"uhmann~\cite{Harmening2026headmodels} recently evaluated a spatially
+variant regularisation (SVR) with two parameters across head models and probes, and
+proposed a rule that picks the second parameter from the sensitivity rank of the
+target region. Learning regularisers by differentiating through the reconstruction
+is established in the wider inverse-problems literature as bilevel
+optimisation~\cite{Haber2003learning,Kunisch2013bilevel,Ehrhardt2024bilevel}. We are
+not aware of it having been applied to the regularisation parameters of DOT, which
+makes the published SVR study a natural test of whether differentiability buys
+anything in practice.
+
+This article makes four contributions.
+\begin{enumerate}
+\item It describes \dotjax, a finite-element DOT package written in JAX
+  (\cref{sec:software}).
+\item It reports a verification of the package against an independent
+  implementation, against finite differences and against an analytical solution,
+  including the defects that the verification found (\cref{sec:verification}).
+\item It replicates the SVR crossing of Harmening et al.\ with an independent forward
+  model and independently generated probes (\cref{sec:replication}).
+\item It compares gradient-based and grid-based selection of the SVR parameters on
+  held-out sources, and reports that the gradient gives no accuracy advantage on this
+  benchmark (\cref{sec:selection}).
+\end{enumerate}
+
+% =====================================================================================
+\section{Software design}
+\label{sec:software}
+
+\dotjax consists of \srcModules{} modules and \srcLines{} lines of Python. It
+builds on JAX~\cite{Bradbury2018jax} for array programming, AD and compilation,
+on Equinox~\cite{Kidger2021equinox} for data structures, on
+Lineax~\cite{Rader2023lineax} for linear solves and on
+Diffrax~\cite{Kidger2022neuralDE} for time integration. The finite-element
+formulation follows redbirdpy~\cite{redbirdpy}, which also serves as the reference
+implementation in \cref{sec:verification}.
+
+\subsection{Forward model}
+
+Light transport is modelled by the diffusion approximation~\cite{Ishimaru1978wave,
+Arridge1999inverse}. For continuous-wave (CW) illumination the fluence $\Phi$
+satisfies
+\begin{equation}
+  -\nabla\cdot D(\mathbf{r})\nabla\Phi(\mathbf{r}) + \mua(\mathbf{r})\,\Phi(\mathbf{r})
+  = q(\mathbf{r}), \qquad D = \frac{1}{3(\mua+\musp)},
+  \label{eq:diffusion}
+\end{equation}
+with absorption coefficient $\mua$, reduced scattering coefficient $\musp$ and source
+$q$. At the surface a Robin condition, $\Phi + 2AD\,\partial\Phi/\partial n = 0$,
+accounts for the refractive-index mismatch through the coefficient
+$A$~\cite{Haskell1994boundary}.
+
+\subsection{Discretisation and solvers}
+
+\Cref{eq:diffusion} is discretised with linear tetrahedral
+elements~\cite{Arridge1993fem,Schweiger1995fem}. The system matrix is the sum of a
+stiffness, a mass and a boundary term, $\mathbf{A}=\mathbf{K}(D)+\mathbf{M}(\mua)+
+\mathbf{C}$, with optical properties constant on each element. Sources and detectors
+are points; each contributes a vector $\mathbf{b}$ that holds the barycentric weights
+of its position in the enclosing element. The fluence for source $s$ solves
+$\mathbf{A}\boldsymbol{\Phi}_s=\mathbf{b}_s$ and the measurement on detector $d$ is
+$y_{ds}=\mathbf{b}_d\T\boldsymbol{\Phi}_s$.
+
+Three solvers are provided. The default assembles a dense matrix and solves by LU
+factorisation, vectorised over sources; it is differentiable and runs on the GPU,
+and its memory grows with the square of the number of nodes. A conjugate-gradient
+solver has the same properties but, in the present version, still assembles the dense
+matrix first. For large heterogeneous meshes a third path assembles a sparse matrix
+and factorises it once with SuperLU through SciPy; it runs on the CPU only and is
+not differentiable. The benchmark of \cref{sec:replication}, with \headNodes{}
+nodes, uses the third path for the sensitivities and JAX for everything after them.
+
+\subsection{Sensitivities}
+
+The package offers the Jacobian of the measurements with respect to absorption in
+two forms. The first is the nodal adjoint formula~\cite{Arridge1995pmdf1},
+\begin{equation}
+  J_{(d,s),n} = -\,\Phi_d(n)\,\Phi_s(n)\,V_n ,
+  \label{eq:adjoint}
+\end{equation}
+where $\Phi_d$ is the field of a source placed at the detector and $V_n$ the volume
+associated with node $n$. Dividing each row by the measurement of its channel gives
+the Rytov form, which maps absorption changes to changes in optical density. The
+second form is the derivative of the forward solve itself, obtained by reverse-mode
+AD with respect to the absorption or scattering of every element. The two are not
+the same quantity. \Cref{eq:adjoint} lumps the absorption onto the nodes and holds
+$D$ fixed, whereas AD differentiates the discrete model exactly, including the
+dependence of $D$ on $\mua$. \Cref{sec:verification} quantifies the difference.
+
+\subsection{Time domain}
+
+For time-resolved measurements the package integrates
+$\mathbf{M}_t\,\dot{\boldsymbol{\Phi}} = -\mathbf{A}\boldsymbol{\Phi} +
+\mathbf{b}\,p(t)$, with $\mathbf{M}_t$ the mass matrix scaled by the speed of light
+in tissue and $p$ a Gaussian pulse, using the explicit Tsit5 scheme of Diffrax with
+a fixed step. From the distribution of times of flight it computes the zeroth,
+first and second moments~\cite{Arridge1995moments,Liebert2004moments}, and the
+Jacobians of those moments by AD. A reader for moment data in SNIRF
+files~\cite{Tucker2023snirf} is included. The stability limit of the explicit scheme
+is discussed in \cref{sec:verification}.
+
+\subsection{Reconstruction}
+
+Linear reconstruction is available in primal and dual Tikhonov form, with the
+regularisation parameter fixed or chosen by the L-curve~\cite{Hansen1992lcurve} or
+by generalised cross-validation~\cite{Golub1979gcv}. The SVR of Harmening et
+al.~\cite{Harmening2026headmodels} is implemented in a form that is consistent
+across meshes with unequal node volumes. With sensitivity matrix $\mathbf{A}$ (rows
+are channels, columns are nodes) the image is
+\begin{equation}
+  \hat{\mathbf{x}} = \arg\min_{\mathbf{x}}\ \|\mathbf{y}-\mathbf{A}\mathbf{x}\|^2
+  + \lamone^2\,\smax\,\|\mathbf{L}\mathbf{x}\|^2 ,
+  \qquad
+  \mathbf{L}^2 = \diag\!\big(V\,(s+\lamtwo\max s)\big),
+  \qquad
+  s = \frac{\diag(\mathbf{A}\T\mathbf{A})}{V^2},
+  \label{eq:svr}
+\end{equation}
+where $s$ is the squared sensitivity density of a node, the maximum is taken
+separately over brain and scalp nodes, and $\smax$ is the largest eigenvalue of
+$\mathbf{A}\mathbf{L}^{-2}\mathbf{A}\T$. The first parameter, $\lamone$, sets the
+overall strength of the penalty. The second, $\lamtwo$, sets how far the penalty
+follows the sensitivity: a small $\lamtwo$ normalises the sensitivity almost fully,
+which favours deep and weakly sensed tissue, and a large $\lamtwo$ approaches plain
+Tikhonov regularisation. The solution is computed in the dual form,
+\begin{equation}
+  \hat{\mathbf{x}} = \diag(\mathbf{w})\,\mathbf{A}\T
+  \big(\mathbf{A}\,\diag(\mathbf{w})\,\mathbf{A}\T + \lamone^2\,\smax\,\mathbf{I}\big)^{-1}
+  \mathbf{y}, \qquad \mathbf{w} = \diag(\mathbf{L}^{-2}),
+  \label{eq:dual}
+\end{equation}
+which needs one factorisation of a matrix whose size is the number of channels.
+
+\subsection{Fitting the regulariser by gradient}
+\label{sec:regopt}
+
+\Cref{eq:dual} is a differentiable function of $\lamone$ and of the weights
+$\mathbf{w}$. The module \code{regopt} uses this to fit the regulariser to a task.
+The weights are either the two-parameter SVR family of \cref{eq:svr} or a more
+general curve, $\mathbf{w}=\mathbf{B}\mathbf{c}$, in which $\mathbf{B}$ holds 41
+piecewise-linear basis functions of the logarithm of the sensitivity and
+$\mathbf{c}$ their positive coefficients. With the curve, the matrix to be factorised
+is a weighted sum of 41 precomputed matrices, so a change of $\mathbf{c}$ costs no
+new product with $\mathbf{A}$. The loss is a differentiable surrogate of the
+localisation error: the expected distance to the true source under a softmax of the
+image. The gradient of the regularised solve is taken implicitly, so that one step
+costs one Cholesky factorisation and no back-propagation through
+it~\cite{Blondel2022implicit}. The parameters are updated with
+Adam~\cite{Kingma2015adam}, and fresh measurement noise is drawn at every step;
+without that the fit adapts to one noise realisation.
+
+\subsection{Other modules}
+
+\Cref{tab:modules} lists the remaining modules. They cover the path from a recording
+to an image: reading SNIRF and BIDS
+datasets~\cite{Tucker2023snirf,Luke2025nirsbids}, extinction
+spectra~\cite{Prahl1999omlc}, the modified Beer--Lambert
+law~\cite{Cope1988system}, short-channel
+regression~\cite{Saager2005short}, a head mesh from the MNI152 atlas, a
+physiological prior on the time course~\cite{Diamond2006dynamic,Buxton1998balloon},
+and a frame-by-frame pipeline for streaming data. These modules have unit tests
+(\cref{sec:availability}) but, apart from the atlas mesher, they are not examined in
+this article, and none of them has been validated on measured data.
+
+\begin{table}[t]
+\centering\small
+\caption{Modules of \dotjax. The modules above the rule are exercised by the
+experiments of this article.}
+\label{tab:modules}
+\begin{tabular}{ll}
+\toprule
+Module & Purpose \\
+\midrule
+\code{mesh} & tetrahedral mesh structure, element volumes and gradient products \\
+\code{assembly} & stiffness, mass and boundary matrices, dense and sparse \\
+\code{forward} & CW forward solve with dense LU or conjugate gradients \\
+\code{spectral} & adjoint Jacobian, sparse sensitivities, several wavelengths \\
+\code{td\_forward} & time-domain solve, moments and their Jacobians \\
+\code{recon} & Tikhonov and SVR reconstruction, L-curve, cross-validation, rank rule \\
+\code{regopt} & differentiable fitting of the regulariser, localisation metrics \\
+\code{analytical} & closed-form solutions for infinite and semi-infinite media \\
+\code{atlas} & head mesh from the MNI152 atlas or from nested surfaces \\
+\midrule
+\code{property} & extinction spectra, absorption from chromophore concentrations \\
+\code{hemodynamics} & optical density, filtering, motion handling, spectral unmixing \\
+\code{io} & SNIRF, BIDS and JMesh readers \\
+\code{inference} & physiological prior on the reconstructed time course \\
+\code{realtime}, \code{streaming} & precomputed inverse applied frame by frame, network transport \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+% =====================================================================================
+\section{Verification}
+\label{sec:verification}
+
+All checks in this section are produced by one script,
+\code{paper/experiments/verification.py}, on structured meshes in which every cube of
+a regular grid is split into six tetrahedra that share faces with their neighbours.
+The medium is homogeneous. \Cref{tab:verification} summarises the checks that
+compare two computations of the same quantity.
+
+\begin{table}[t]
+\centering\small
+\caption{Checks that compare two computations of the same quantity.}
+\label{tab:verification}
+\resizebox{\textwidth}{!}{\verificationTable}
+\end{table}
+
+\paragraph{System matrix and solvers.} On a mesh of \verRedbirdNodes{} nodes the
+system matrix equals the one assembled by redbirdpy to \verRedbird{}, which is
+rounding error. The dense, sparse-direct and conjugate-gradient solvers agree to
+\verDirect{} and \verCg{}.
+
+\paragraph{Jacobians.} \Cref{tab:jacobian} compares three Jacobians on a
+$30\times30\times20$\,mm slab at three mesh spacings. AD agrees with central
+differences to \verFdFull{} or better, both for the full model and with $D$ held
+fixed (\verFdAbs{}). The nodal adjoint formula of \cref{eq:adjoint} does not agree
+with the exact derivative of the discrete model. The cleanest measure is the total
+sensitivity of a channel, the sum of its row, because it does not depend on whether
+the unknowns sit on nodes or on elements. It differs by at most
+\adjTotalCoarse{}\,\% at 5\,mm spacing, \adjTotalMid{}\,\% at 2.5\,mm and
+\adjTotalFine{}\,\% at 1.25\,mm. For a comparison row by row we share the derivative
+of each element equally among its four nodes; the relative difference then has a
+median of \adjRowCoarse{}\,\%, \adjRowMid{}\,\% and \adjRowFine{}\,\%. Part of that
+figure reflects the change of basis and not an error of either form. A likely reason
+for the remainder is that the formula samples the product of two fields at the nodes,
+and both fields change by a large factor across one element near an optode. The
+differences shrink with the mesh but remain substantial at the spacings that are
+practical for a head; the benchmark below uses 2.6\,mm. The dependence of $D$ on
+absorption, which \cref{eq:adjoint} omits, changes the total sensitivity by
+\dTermCoarse{}\,\%, \dTermMid{}\,\% and \dTermFine{}\,\% (median over channels). A
+reconstruction that simulates and inverts with the same Jacobian, as in
+\cref{sec:replication}, is unaffected by the choice. A reconstruction of measured
+data is not, and which of the two forms is closer to the continuum sensitivity at a
+given spacing is a question this article does not settle.
+
+\begin{table}[t]
+\centering\small
+\caption{Jacobian of the detector values with respect to absorption on a
+$30\times30\times20$\,mm slab. ``AD against differences'' is the largest relative
+error of the AD Jacobian against central differences. The adjoint formula is
+compared with the exact derivative at fixed $D$: ``row'' is the median over channels
+of the relative $\ell_2$ difference between rows, ``total'' the largest relative
+difference between row sums. ``$D$ term'' is the median relative change of the row
+sum when the dependence of $D$ on absorption is included.}
+\label{tab:jacobian}
+\jacobianTable
+\end{table}
+
+\paragraph{Analytical solution.} \Cref{fig:convergence} and \cref{tab:convergence}
+compare the fluence on the surface of a $100\times100\times50$\,mm slab with the
+solution for a semi-infinite medium~\cite{Farrell1992diffusion,Haskell1994boundary}.
+The finite-element solution lies below the analytical one at every distance. The
+shortfall is \anaErrMinCoarse{} to \anaErrMaxCoarse{}\,\% at \anaSpacingCoarse{}\,mm
+spacing, \anaErrMinMid{} to \anaErrMaxMid{}\,\% at \anaSpacingMid{}\,mm and
+\anaErrMinFine{} to \anaErrMaxFine{}\,\% at \anaSpacingFine{}\,mm, where the mesh
+has \anaNodesFine{} nodes. The convergence is slow because the source is a point
+represented on linear elements. Two modelling differences also contribute and are
+not separated here: the slab is finite, and the analytical solution uses the
+extrapolated-boundary condition instead of the Robin condition. Reconstructions of
+changes use ratios of measurements, in which a common amplitude error cancels in
+part, but we have not measured how much of this error survives in the normalised
+sensitivities.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{convergence}
+\caption{Finite-element fluence on the surface of a homogeneous slab against the
+analytical solution for a semi-infinite medium, at three mesh spacings. Left:
+fluence. Right: size of the shortfall of the finite-element solution.}
+\label{fig:convergence}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{Relative error (\%) of the finite-element fluence against the analytical
+solution at source-detector distance $\rho$ (mm).}
+\label{tab:convergence}
+\convergenceTable
+\end{table}
+
+\paragraph{Time domain.} The pulse of the time-domain solver is centred on the start
+of the integration, so half of its energy is injected. On the 5\,mm mesh the
+time-integrated signal is accordingly \tdRatioLo{} to \tdRatioHi{} of the CW
+detector value. The solver is explicit with a fixed step of \tdStepPs{}\,ps. The
+product of the step and the fastest decay rate of the discrete system is
+\tdProductCoarse{} on the \tdSpacingCoarse{}\,mm mesh (\tdNodesCoarse{} nodes), where
+the result is \tdFiniteCoarse{}, and \tdProductFine{} on the \tdSpacingFine{}\,mm
+mesh (\tdNodesFine{} nodes), where it is \tdFiniteFine{}. An explicit scheme of this
+kind is stable only while that product stays below about three, and the fastest rate
+grows with the inverse square of the spacing. The time-domain path is therefore
+usable only on coarse meshes until the integrator is replaced by an implicit one.
+
+\paragraph{Defects in mesh generation.} Two defects concern meshes and were found
+while preparing the checks above.
+\begin{itemize}
+\item A Delaunay tetrahedralisation of points on a regular grid is not a valid
+  finite-element mesh: the points are degenerate for the algorithm, and neighbouring
+  cubes are split along different diagonals. On a grid of \gridNodes{} nodes the
+  slab has \gridTrueFaces{} boundary faces, and the Delaunay mesh reports
+  \gridDelaunayFaces{} faces that belong to one tetrahedron only. Each such face
+  receives the boundary condition as if it were on the surface. Three of the test
+  files build their slabs this way. The verification script and the benchmark do
+  not.
+\item The atlas mesher places interior points on a regular grid and tetrahedralises
+  them with the same algorithm. With \atlasNodesSmall{},
+  \atlasNodesMid{} and \atlasNodesLarge{} nodes, \atlasDeepSmall{} of
+  \atlasFacesSmall{}, \atlasDeepMid{} of \atlasFacesMid{} and \atlasDeepLarge{} of
+  \atlasFacesLarge{} boundary faces lie more than 5\,mm inside the head
+  (\atlasDeepPctSmall{}\,\%, \atlasDeepPctMid{}\,\% and \atlasDeepPctLarge{}\,\%).
+  In addition the atlas mask covers cerebrospinal fluid, grey matter and white
+  matter only, so the resulting head has no scalp and no skull, and optodes are
+  projected onto the intracranial surface.
+\end{itemize}
+An earlier draft of this manuscript reported a reconstruction of a public
+high-density DOT recording~\cite{Sherafati2025dataset} on a mesh from the atlas
+mesher. We could not reproduce the reported agreement with the published
+reconstruction, and given the two defects above we have withdrawn that result. The
+benchmark below uses a five-tissue mesh generated with
+iso2mesh~\cite{Fang2009iso2mesh} instead.
+
+% =====================================================================================
+\section{Replication of the SVR crossing}
+\label{sec:replication}
+
+\subsection{Benchmark}
+
+\paragraph{Head and forward model.} The head is the Colin27
+atlas~\cite{Holmes1998colin27} in the five-tissue segmentation distributed with
+MCX~\cite{Fang2009mcx}, meshed with iso2mesh~\cite{Fang2009iso2mesh} at a cell size
+of 2.6\,mm: \headNodes{} nodes and \headElements{} tetrahedra, of which
+\headBrainNodes{} nodes lie in the brain. Brain nodes carry a label from the
+Schaefer parcellation with \headParcels{} parcels~\cite{Schaefer2018parcellation},
+grouped into seven networks~\cite{Yeo2011organization}. The tissue properties are
+the defaults of Cedalion~\cite{Middell2026cedalion}, with two changes that the
+diffusion model requires: the scattering of cerebrospinal fluid is raised to
+0.3\,mm$^{-1}$, and the refractive index is 1 throughout. Sensitivities are computed
+with the sparse path of \cref{sec:software} in the Rytov form.
+
+\paragraph{Probes.} The layouts of the published probes are not public. We
+generated three whole-head probes with the published numbers of optodes and
+channels (\cref{fig:probes}, \cref{tab:probes}). Each is a quasi-uniform covering of
+the scalp above the plane $z=-15$\,mm in atlas coordinates, and its channels are the
+shortest source-detector pairs of at least 12\,mm.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{probes}
+\caption{The three generated probes seen from above, with the outline of the head.}
+\label{fig:probes}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{Generated probes. The numbers of optodes and channels are those of
+Harmening et al.~\cite{Harmening2026headmodels}; the layouts are ours.}
+\label{tab:probes}
+\probeTable
+\end{table}
+
+\paragraph{Sources, noise and metric.} For each parcel the least, the median and the
+most sensitive node is the centre of a source, an absorption change with a Gaussian
+profile of 12\,mm full width at half maximum. This gives \simSources{} sources per
+probe. White noise with a standard deviation of 0.2\,\% of the largest signal on the
+channels near 30\,mm is added. The image is reconstructed on the brain and on the
+scalp under the cap, and the error of a reconstruction is the distance between the
+largest value of the image in the brain and the true centre. The sensitivity rank of
+a source is the percentile of its sensitivity among the sources of the probe.
+
+\paragraph{Differences from the published study.} The probes are generated. One head
+replaces fifteen, and the same mesh simulates and reconstructs, so there is no
+head-model mismatch. The forward model is finite-element diffusion and not Monte
+Carlo. The sources are absorption changes at one wavelength and not haemoglobin
+changes at two. One $\lamtwo$ serves brain and scalp. The published lookup table was
+unreachable, so only numbers quoted in the text of the publication are compared.
+
+\subsection{Results}
+
+\Cref{fig:crossing} shows, for sources binned by sensitivity rank, the difference in
+error between reconstructions with $\lamtwo=10^{-3}$ and with $\lamtwo=1$ at
+$\lamone=0.01$. Weakly sensed sources are localised better with the small value and
+strongly sensed sources with the large value, as published. The two regimes cross at
+percentile \sparseCross{}, \mediumCross{} and \highCross{} for the sparse, medium
+and high-density probe, \crossShiftMin{} to \crossShiftMax{} points above the
+published \sparseCrossPub{}, \mediumCrossPub{} and \highCrossPub{}
+(\cref{tab:crossing}), and the crossing falls with probe density in both studies.
+Above the crossing the large value gains up to \sparseGainLarge{},
+\mediumGainLarge{} and \highGainLarge{}\,mm, against the published ``up to
+\pubGainLarge{}\,mm''. Below it the small value typically gains
+\sparseGainSmall{}, \mediumGainSmall{} and \highGainSmall{}\,mm, against the
+published ``up to \pubGainSmall{}\,mm''; the largest gain in a single bin is higher
+(\sparseGainSmallMax{}, \mediumGainSmallMax{} and \highGainSmallMax{}\,mm) and comes
+from bins in which sources change from missed to found.
+
+One number does not replicate. Expressed as a percentile of the cortex that the
+probe reaches, our crossings are \sparseCrossCortex{}, \mediumCrossCortex{} and
+\highCrossCortex{}, well below the published \sparseCrossCortexPub{},
+\mediumCrossCortexPub{} and \highCrossCortexPub{}. That number depends on which
+cortex counts as reached. We count every cortical node with at least $10^{-3}$ of the
+largest cortical sensitivity, and we could not determine the published threshold.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{crossing}
+\caption{Localisation error with $\lamtwo=10^{-3}$ minus the error with
+$\lamtwo=1$, for sources binned by sensitivity rank. Negative values favour the
+small parameter. The marker is the crossing found here, the dashed line the
+published one; both percentiles are given above each panel.}
+\label{fig:crossing}
+\end{figure}
+
+\begin{table}[t]
+\centering\small
+\caption{Crossing of the two regimes as a percentile of the sources and of the
+cortex the probe reaches, with the gain in localisation error (mm) of the small
+$\lamtwo$ below the crossing and of the large $\lamtwo$ above it.}
+\label{tab:crossing}
+\crossingTable
+\end{table}
+
+With the published default parameters, $\lamone=0.01$ and $\lamtwo=0.1$, the median
+error of median-sensitivity sources in the well-covered networks is
+\sparseDefaultWell{}\,mm on the sparse probe and \highDefaultWell{}\,mm on the
+high-density probe, against the published \pubMedianWellSparse{} and
+\pubMedianWellHigh{}\,mm. For the most sensitive sources on the high-density probe
+we obtain \highDefaultMost{}\,mm against \pubMostHigh{}\,mm, and a median effective
+resolution of \highResolution{}\,mm against a published value near
+\pubResolutionHigh{}\,mm. The errors are of the published size and somewhat larger.
+One trend differs: with the default $\lamone$, median-sensitivity sources in
+moderately covered networks are localised worse as the probe gets denser
+(\sparseDefaultModerate{}, \mediumDefaultModerate{} and
+\highDefaultModerate{}\,mm). With $\lamone$ of 0.1 or more the order is the expected
+one, which indicates that under our noise model the default under-regularises the
+dense probes. This matters for the next section.
+
+% =====================================================================================
+\section{Choosing the regularisation: grid against gradient}
+\label{sec:selection}
+
+\subsection{Design}
+
+The parcels are split at random into two halves of \selParcels{}. Every rule is
+tuned on the \selTrain{} sources of one half with one noise realisation and scored on
+the \selTest{} sources of the other half with another. The rules fall into two
+groups. Rules of the first group use the sensitivity rank of the source, as the
+published rank rule does; this presumes that the region of interest is known. Rules
+of the second group use one setting for all sources. Within each group we compare
+settings found by exhaustive search on a grid of \gridLamOne{} values of $\lamone$
+and \gridLamTwo{} values of $\lamtwo$ with settings fitted by gradient as in
+\cref{sec:regopt}: 120 Adam steps from three starting points, keeping the iterate
+with the lowest error on the training sources. The gradient fits see 15,000 brain
+nodes; all scores are computed on all brain nodes. A last rule picks the best grid
+setting for each test source with the truth known. It is not a usable rule and
+serves as a lower bound for any choice within the SVR family.
+
+\subsection{Results}
+
+\begin{table}[t]
+\centering\small
+\caption{Held-out localisation error (mm), mean and median over \selTest{} sources
+in \selParcels{} parcels that were not used for tuning.}
+\label{tab:selection}
+\selectionTable
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\caption{Paired differences in held-out mean localisation error (mm), first rule
+minus second rule, with 95\,\% bootstrap intervals over parcels. Negative values
+favour the first rule.}
+\label{tab:pairs}
+\resizebox{\textwidth}{!}{\pairsTable}
+\end{table}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{selection}
+\caption{Held-out mean localisation error by sensitivity decile of the source, for
+the published settings and for the two rules tuned per decile.}
+\label{fig:selection}
+\end{figure}
+
+\Cref{tab:selection,tab:pairs} and \cref{fig:selection} give the results. We read
+them as follows.
+
+\paragraph{Tuned rules improve on the published rule.} A regulariser fitted per
+sensitivity decile lowers the held-out mean error relative to the published rank rule
+by \sparseCurveVsPubGain{}\,mm on the sparse probe, \mediumCurveVsPubGain{}\,mm on
+the medium probe and \highCurveVsPubGain{}\,mm on the high-density probe
+(\cref{tab:pairs}, first row). The medians fall from \sparseRankPubMedian{},
+\mediumRankPubMedian{} and \highRankPubMedian{}\,mm to \sparseDecileCurveMedian{},
+\mediumDecileCurveMedian{} and \highDecileCurveMedian{}\,mm.
+
+\paragraph{The gradient is not the source of the gain.} A grid search over
+$(\lamone,\lamtwo)$ per decile is statistically indistinguishable from the fitted
+curve on all three probes (\sparseCurveVsGrid{}, \mediumCurveVsGrid{} and
+\highCurveVsGrid{}\,mm). The same holds for a single global setting
+(\sparseGlobalGradVsGrid{}, \mediumGlobalGradVsGrid{} and
+\highGlobalGradVsGrid{}\,mm). The curve with 41 coefficients improves on the
+two-parameter family by about 1\,mm at most when fitted per decile and not at all
+when one curve serves all sources. Within diagonal weightings, the published SVR
+family is already close to the best we could find.
+
+\paragraph{Most of the gain comes from the first parameter.} Tuning the crossing and
+both values of $\lamtwo$ at the default $\lamone$ recovers part of the gain; tuning
+$\lamone$ on each side of the crossing recovers nearly all of it
+(\cref{tab:selection}). On the high-density probe the published rule misses most
+sources of the fifth and sixth decile, which is why its median error there is
+\highRankPubMedian{}\,mm, no better than the defaults (\highDefaultMedian{}\,mm).
+In the fourth and fifth decile, where sources change from missed to found, the grid
+picks $\lamone$ between \midLamOneLo{} and \midLamOneHi{}, far from the default of
+0.01, with $\lamtwo$ at the lower edge of the grid (\lowLamTwo{}). In the top decile
+it picks $\lamone$ of \topLamOne{} and $\lamtwo$ of \topLamTwo{} on the three
+probes, close to the published values for strongly sensed sources. The tuned crossing lies at percentile
+\sparseTunedCross{}, \mediumTunedCross{} and \highTunedCross{}, below the published
+values. Because the best $\lamone$ depends directly on the noise, and our noise is
+white and equal on all channels, these values are properties of this benchmark and
+not recommendations for measured data.
+
+\paragraph{A global setting can beat the rank rule on the mean.} One tuned pair for
+all sources (\sparseGlobalLamOne{}, \mediumGlobalLamOne{} and \highGlobalLamOne{}
+for $\lamone$; $\lamtwo$ near $10^{-6}$ or below) has a lower mean error than the
+published rank rule on all three probes without knowing the target. It rescues
+sources of middling sensitivity and pays for it on the best-sensed sources, where
+its error in the top three deciles is \globalTopLo{} to \globalTopHi{}\,mm against
+\rankPubTopLo{} to \rankPubTopHi{}\,mm for the published rule.
+
+\paragraph{No rule helps the unseen sources.} In the lowest three deciles every rule
+has mean errors of \unseenLo{} to \unseenHi{}\,mm (\cref{fig:selection}); those sources are effectively
+invisible to the probe and they dominate every mean. The medians and the per-decile
+curves are the better guide to the usable part of the brain. The bound from choosing
+with the truth known (\sparseOracleMean{}, \mediumOracleMean{} and
+\highOracleMean{}\,mm mean error) shows that room remains, but it is room that a
+rule without knowledge of the source cannot be expected to close.
+
+% =====================================================================================
+\section{Performance}
+\label{sec:performance}
+
+All timings are single runs on one machine, an NVIDIA DGX Spark with \benchCores{}
+Arm cores, one GB10 GPU and 120\,GB of memory shared between them, with JAX
+\jaxVersion{} in double precision. Other jobs used the machine throughout; the load
+average was \benchLoad{} when the benchmark of \cref{tab:gpu} started.
+
+\paragraph{The CPU baseline depends on the thread count.}
+With one BLAS thread per core, which is the default, the CPU runs of \cref{tab:gpu}
+were \allCoresSlowLo{} to \allCoresSlowHi{} times slower than with
+\benchBestThreads{} threads, because the threads compete with the other jobs; the
+largest factor is on the smallest mesh. We
+therefore ran the CPU side with \benchThreads{} threads and report the fastest
+setting, which was \benchBestThreads{} threads for every entry. A comparison against
+the default alone would have overstated the benefit of the GPU several times over.
+
+\begin{table}[t]
+\centering\small
+\caption{Forward solve for six sources and AD Jacobian of six channels on a
+$40\times40\times30$\,mm slab with the dense solver, after compilation. CPU times
+are the fastest of \benchThreads{} BLAS threads.}
+\label{tab:gpu}
+\gpuTable
+\end{table}
+
+\begin{table}[t]
+\centering\small
+\caption{Wall-clock time in minutes of the gradient fits of \cref{sec:selection}: simulation
+of the measurements, set-up, one fit for all sources and one per decile, and their
+scoring on the held-out sources. The exhaustive grid search is a separate NumPy step
+and is not included.}
+\label{tab:timing}
+\timingTable
+\end{table}
+
+\paragraph{Dense solves.}
+On the coarsest slab, with \benchNodesCoarse{} nodes, the CPU is \fwdRatioCoarse{}
+times faster than the GPU (\cref{tab:gpu}). From \benchNodesSecond{} nodes upward
+the GPU is \fwdSpeedupLo{} to \fwdSpeedupHi{} times faster for the forward solve and
+\jacSpeedupLo{} to \jacSpeedupHi{} times faster for the Jacobian. A Cholesky solve
+of a system of size \cholSize{}, the dominant operation of a fitting step on the
+high-density probe, takes \cholCpu{}\,s on the CPU and \cholGpu{}\,s on the GPU, a
+factor of \cholSpeedup{}; with one thread per core the CPU needed
+\cholAllCores{}\,s.
+
+\paragraph{Selection experiment.}
+\Cref{tab:timing} gives the wall-clock time of the gradient fits. With four BLAS
+threads on both devices the fits take \sparseGpuTunedMin{} minutes on the GPU
+against \sparseCpuTunedMin{} on the CPU for the sparse probe,
+\mediumGpuTunedMin{} against \mediumCpuTunedMin{} for the medium probe, and
+\highGpuTunedMin{} against \highCpuTunedMin{} for the high-density probe. On the two
+smaller probes the gain is modest or absent because part of the work, the simulation
+of the measurements and the scoring, is NumPy and SciPy code that runs on the CPU in
+both cases, and because at these channel counts the matrices are small. On the
+high-density probe, where the Cholesky solve dominates, the GPU run is
+\highSpeedupTuned{} times faster. The first runs used the default thread count and
+gave ratios of \sparseSpeedup{}, \mediumSpeedup{} and \highSpeedup{}. On the two
+smaller probes these were inflated by the contention described above; on the
+high-density probe the thread count changed the CPU time only from \highCpuMin{} to
+\highCpuTunedMin{} minutes. The machine carried more other work during that last
+CPU run than during the others, which we did not measure. On each probe all
+\deviceEntries{} scored localisation errors are identical between the CPU and the
+GPU and between the two thread settings. In our runs a second JAX process could not obtain the GPU
+while a first one held it, so experiments were queued.
+
+% =====================================================================================
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{What the package offers.} \dotjax expresses the finite-element model, the
+reconstruction and the figure of merit in one differentiable program. The fitting code behind
+\cref{sec:selection} is one module of \regoptLines{} lines, and the same code would
+fit weightings with many more parameters than a grid can cover. Jacobians with
+respect to scattering, with respect to both properties at once, or of time-domain
+moments need no new derivation.
+
+\paragraph{What the benchmark showed.} On the published task the ability to
+differentiate did not find anything that a grid of \gridLamOne{} by \gridLamTwo{}
+values misses. The result is a negative one for the gradient and a positive one for
+the published regulariser, whose two-parameter family was within about 1\,mm of the
+best diagonal weighting we could fit. The practical message of the experiment is
+about the first parameter: under our noise model, tuning $\lamone$ together with
+$\lamtwo$ matters more than the rule for $\lamtwo$. Whether that holds for measured
+noise, which is neither white nor equal across channels, is open. Differentiability
+may still pay where a grid cannot go, for instance for non-diagonal or learned
+regularisers, for joint estimation of optical properties, or for head models with
+uncertain geometry; none of that is shown here.
+
+\paragraph{Limitations.}
+\begin{itemize}
+\item \emph{No validation on measured data.} Every result here is a simulation in
+  which the same model generates and reconstructs the data. A result on a public
+  recording that appeared in an earlier draft has been withdrawn
+  (\cref{sec:verification}).
+\item \emph{Diffusion model.} The diffusion approximation is poor in cerebrospinal
+  fluid and close to sources. The benchmark raises the scattering of the fluid to
+  compensate, and a small part of its sensitivity is negative, which a physical
+  sensitivity cannot be.
+\item \emph{Accuracy of the discretisation.} The fluence converges slowly near point
+  sources (\cref{fig:convergence}), and the nodal adjoint formula differs from the
+  exact discrete derivative (\cref{tab:jacobian}). The benchmark is self-consistent
+  in both respects but inherits them in absolute terms.
+\item \emph{Scaling of the differentiable path.} The differentiable solvers
+  assemble a dense matrix, which limits them to roughly $10^4$ nodes. The mesh of the
+  benchmark, with \headNodes{} nodes, is handled by a sparse solver that is not
+  differentiable, so AD entered the benchmark through the reconstruction and not
+  through the forward model.
+\item \emph{Mesh generation.} The built-in atlas mesher is not fit for use
+  (\cref{sec:verification}). A reader for nested surfaces has been tested on
+  synthetic spheres only.
+\item \emph{Time domain.} The explicit integrator is unstable on fine meshes and the
+  pulse is truncated at its centre.
+\item \emph{Replication.} One head, generated probes, one wavelength and a
+  white-noise model separate our benchmark from the published study.
+\item \emph{Timings} are single runs on a shared machine.
+\end{itemize}
+
+\paragraph{Next steps.} The order we consider sensible is: a sparse differentiable
+solve, so that AD reaches head-sized meshes; an implicit time integrator; replacement
+of the atlas mesher by a five-tissue head from an established mesher; and then a
+reconstruction of a public high-density recording~\cite{Sherafati2025dataset}
+compared with the reconstruction of its authors.
+
+% =====================================================================================
+\section{Software availability and reproducibility}
+\label{sec:availability}
+
+\dotjax is developed at \url{https://github.com/m9h/dot-jax} and is released under the GNU
+General Public License, version 3. The test suite collects \testsCollected{} tests in
+\testFiles{} files, of which \testsPassed{} pass and \testsSkipped{} are skipped on
+the machine of \cref{sec:performance}. Nearly all of the skipped tests read a public
+recording from a fixed path that does not exist on that machine, so the readers
+were not exercised on that recording here; the others need a network service or an
+optional package. \Cref{tab:tests} lists the tests by file. Three of the files
+build their meshes with the Delaunay construction criticised in
+\cref{sec:verification}.
+
+\begin{table}[t]
+\centering\small
+\caption{Tests by file.}
+\label{tab:tests}
+\testTable
+\end{table}
+
+Every number, table and figure in this article is generated. The experiments write
+JSON files to \code{paper/results/}: the benchmark through the scripts in
+\code{paper/svr\_benchmark/}, and the verification, the timing and the test
+inventory through the scripts in \code{paper/experiments/}. The script
+\code{paper/generate.py} turns those files into the macros, tables and figures that
+this document includes, and \code{paper/build.sh} runs it and compiles the document.
+Rebuilding the article from the committed result files needs NumPy, Matplotlib and a
+\TeX{} engine. Rerunning the experiments needs the GPU build of JAX and, for the
+head mesh, iso2mesh; the gradient fits alone take \benchGpuHours{} hours on the
+GPU of the machine described above.
+
+\bibliographystyle{unsrtnat}
+\bibliography{references}
+
+\end{document}

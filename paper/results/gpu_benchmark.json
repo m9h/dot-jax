@@ -1,0 +1,274 @@
+{
+ "load_average": 5.2,
+ "cores": 20,
+ "gpu": {
+  "device": "cuda:0",
+  "forward": [
+   {
+    "dx": 5.0,
+    "nodes": 567,
+    "elements": 2304,
+    "forward_s": 0.0037411171942949295,
+    "jacobian_s": 0.0055991471745073795
+   },
+   {
+    "dx": 2.5,
+    "nodes": 3757,
+    "elements": 18432,
+    "forward_s": 0.11305144475772977,
+    "jacobian_s": 0.12888654507696629
+   },
+   {
+    "dx": 2.0,
+    "nodes": 7056,
+    "elements": 36000,
+    "forward_s": 0.6298162750899792,
+    "jacobian_s": 0.6748526636511087
+   },
+   {
+    "dx": 1.6,
+    "nodes": 13520,
+    "elements": 71250,
+    "forward_s": 4.15423307614401,
+    "jacobian_s": 4.303219710942358
+   }
+  ],
+  "cholesky": {
+   "n": 4404,
+   "seconds": 0.08942534169182181
+  }
+ },
+ "cpu": {
+  "device": "TFRT_CPU_0",
+  "forward": [
+   {
+    "dx": 5.0,
+    "nodes": 567,
+    "elements": 2304,
+    "forward_s": 0.0013791481032967567,
+    "forward_threads": 4,
+    "jacobian_s": 0.0024634618312120438,
+    "jacobian_threads": 4
+   },
+   {
+    "dx": 2.5,
+    "nodes": 3757,
+    "elements": 18432,
+    "forward_s": 0.22792998794466257,
+    "forward_threads": 4,
+    "jacobian_s": 0.3684256626293063,
+    "jacobian_threads": 4
+   },
+   {
+    "dx": 2.0,
+    "nodes": 7056,
+    "elements": 36000,
+    "forward_s": 1.1213115151040256,
+    "forward_threads": 4,
+    "jacobian_s": 1.5197495855391026,
+    "jacobian_threads": 4
+   },
+   {
+    "dx": 1.6,
+    "nodes": 13520,
+    "elements": 71250,
+    "forward_s": 7.1633273819461465,
+    "forward_threads": 4,
+    "jacobian_s": 8.65711727226153,
+    "jacobian_threads": 4
+   }
+  ],
+  "cholesky": {
+   "n": 4404,
+   "seconds": 0.25956955179572105,
+   "threads": 4
+  }
+ },
+ "cpu_all_cores": {
+  "device": "TFRT_CPU_0",
+  "forward": [
+   {
+    "dx": 5.0,
+    "nodes": 567,
+    "elements": 2304,
+    "forward_s": 0.6188498046249151,
+    "jacobian_s": 0.6280283071100712
+   },
+   {
+    "dx": 2.5,
+    "nodes": 3757,
+    "elements": 18432,
+    "forward_s": 1.6608411320485175,
+    "jacobian_s": 1.6981583070009947
+   },
+   {
+    "dx": 2.0,
+    "nodes": 7056,
+    "elements": 36000,
+    "forward_s": 2.805959503632039,
+    "jacobian_s": 3.23353035422042
+   },
+   {
+    "dx": 1.6,
+    "nodes": 13520,
+    "elements": 71250,
+    "forward_s": 13.880258857272565,
+    "jacobian_s": 16.926594281103462
+   }
+  ],
+  "cholesky": {
+   "n": 4404,
+   "seconds": 0.9216529247350991
+  }
+ },
+ "cpu_by_threads": {
+  "1": {
+   "device": "TFRT_CPU_0",
+   "forward": [
+    {
+     "dx": 5.0,
+     "nodes": 567,
+     "elements": 2304,
+     "forward_s": 0.003036714158952236,
+     "jacobian_s": 0.0037888800725340843
+    },
+    {
+     "dx": 2.5,
+     "nodes": 3757,
+     "elements": 18432,
+     "forward_s": 0.6144337300211191,
+     "jacobian_s": 0.77904471475631
+    },
+    {
+     "dx": 2.0,
+     "nodes": 7056,
+     "elements": 36000,
+     "forward_s": 3.767370990011841,
+     "jacobian_s": 4.195578343234956
+    },
+    {
+     "dx": 1.6,
+     "nodes": 13520,
+     "elements": 71250,
+     "forward_s": 25.382191976998,
+     "jacobian_s": 27.31406679796055
+    }
+   ],
+   "cholesky": {
+    "n": 4404,
+    "seconds": 0.600780070759356
+   }
+  },
+  "4": {
+   "device": "TFRT_CPU_0",
+   "forward": [
+    {
+     "dx": 5.0,
+     "nodes": 567,
+     "elements": 2304,
+     "forward_s": 0.0013791481032967567,
+     "jacobian_s": 0.0024634618312120438
+    },
+    {
+     "dx": 2.5,
+     "nodes": 3757,
+     "elements": 18432,
+     "forward_s": 0.22792998794466257,
+     "jacobian_s": 0.3684256626293063
+    },
+    {
+     "dx": 2.0,
+     "nodes": 7056,
+     "elements": 36000,
+     "forward_s": 1.1213115151040256,
+     "jacobian_s": 1.5197495855391026
+    },
+    {
+     "dx": 1.6,
+     "nodes": 13520,
+     "elements": 71250,
+     "forward_s": 7.1633273819461465,
+     "jacobian_s": 8.65711727226153
+    }
+   ],
+   "cholesky": {
+    "n": 4404,
+    "seconds": 0.25956955179572105
+   }
+  },
+  "8": {
+   "device": "TFRT_CPU_0",
+   "forward": [
+    {
+     "dx": 5.0,
+     "nodes": 567,
+     "elements": 2304,
+     "forward_s": 0.0023329639807343483,
+     "jacobian_s": 0.0036387676373124123
+    },
+    {
+     "dx": 2.5,
+     "nodes": 3757,
+     "elements": 18432,
+     "forward_s": 0.2599195400252938,
+     "jacobian_s": 0.4110279190354049
+    },
+    {
+     "dx": 2.0,
+     "nodes": 7056,
+     "elements": 36000,
+     "forward_s": 1.5477423090487719,
+     "jacobian_s": 1.9987810491584241
+    },
+    {
+     "dx": 1.6,
+     "nodes": 13520,
+     "elements": 71250,
+     "forward_s": 10.4075275529176,
+     "jacobian_s": 11.89270825823769
+    }
+   ],
+   "cholesky": {
+    "n": 4404,
+    "seconds": 0.3169951857998967
+   }
+  },
+  "20": {
+   "device": "TFRT_CPU_0",
+   "forward": [
+    {
+     "dx": 5.0,
+     "nodes": 567,
+     "elements": 2304,
+     "forward_s": 0.6188498046249151,
+     "jacobian_s": 0.6280283071100712
+    },
+    {
+     "dx": 2.5,
+     "nodes": 3757,
+     "elements": 18432,
+     "forward_s": 1.6608411320485175,
+     "jacobian_s": 1.6981583070009947
+    },
+    {
+     "dx": 2.0,
+     "nodes": 7056,
+     "elements": 36000,
+     "forward_s": 2.805959503632039,
+     "jacobian_s": 3.23353035422042
+    },
+    {
+     "dx": 1.6,
+     "nodes": 13520,
+     "elements": 71250,
+     "forward_s": 13.880258857272565,
+     "jacobian_s": 16.926594281103462
+    }
+   ],
+   "cholesky": {
+    "n": 4404,
+    "seconds": 0.9216529247350991
+   }
+  }
+ }
+}

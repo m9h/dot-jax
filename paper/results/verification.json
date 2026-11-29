@@ -1,0 +1,182 @@
+{
+ "device": "cuda:0",
+ "jax": "0.9.2",
+ "mua": 0.01,
+ "musp": 1.0,
+ "n_in": 1.37,
+ "delaunay_grid": {
+  "nodes": 1521,
+  "true_boundary_faces": 1344,
+  "structured_boundary_faces": 1344,
+  "delaunay_boundary_faces": 6652
+ },
+ "redbirdpy": {
+  "nodes": 1521,
+  "elements": 6912,
+  "max_rel_diff": 7.087008153242324e-16
+ },
+ "solvers": {
+  "nodes": 1521,
+  "cg_vs_dense": 1.2161716078651352e-11,
+  "direct_vs_dense": 2.5091040356528538e-14
+ },
+ "jacobian": [
+  {
+   "dx": 5.0,
+   "nodes": 245,
+   "elements": 864,
+   "measurements": 6,
+   "jacrev_seconds": 1.4719157218933105,
+   "fd_max_rel_err_full": 1.1334234589374122e-09,
+   "fd_max_rel_err_absorption": 1.4162122850500218e-09,
+   "adjoint_rel_l2_median": 0.5279891432324846,
+   "adjoint_rel_l2_max": 1.2852176940991464,
+   "adjoint_cosine_min": -0.44254773913266987,
+   "adjoint_total_rel_diff_max": 2.5428363307590964,
+   "diffusion_term_rel_max": 0.12153737778659401,
+   "diffusion_term_rel_median": 0.02526648601229564
+  },
+  {
+   "dx": 2.5,
+   "nodes": 1521,
+   "elements": 6912,
+   "measurements": 6,
+   "jacrev_seconds": 1.599208116531372,
+   "fd_max_rel_err_full": 1.0588726756298934e-08,
+   "fd_max_rel_err_absorption": 1.763421910770007e-08,
+   "adjoint_rel_l2_median": 0.4091334776646899,
+   "adjoint_rel_l2_max": 0.43939024078799366,
+   "adjoint_cosine_min": 0.9160410778168551,
+   "adjoint_total_rel_diff_max": 0.14077926266650298,
+   "diffusion_term_rel_max": 0.016755065679697978,
+   "diffusion_term_rel_median": 0.014905317070417423
+  },
+  {
+   "dx": 1.25,
+   "nodes": 10625,
+   "elements": 55296,
+   "measurements": 6,
+   "jacrev_seconds": 21.68128800392151,
+   "fd_max_rel_err_full": 5.276729200733239e-08,
+   "fd_max_rel_err_absorption": 9.381997739616496e-08,
+   "adjoint_rel_l2_median": 0.30452782169396087,
+   "adjoint_rel_l2_max": 0.3367286401849239,
+   "adjoint_cosine_min": 0.9489637309910696,
+   "adjoint_total_rel_diff_max": 0.029729749982332354,
+   "diffusion_term_rel_max": 0.014574924448218951,
+   "diffusion_term_rel_median": 0.01427460669913716
+  }
+ ],
+ "time_domain": [
+  {
+   "dx": 5.0,
+   "nodes": 245,
+   "finite": true,
+   "seconds": 1.8304762840270996,
+   "step_ps": 10.0,
+   "fastest_rate_per_ps": 0.21298383691164832,
+   "step_times_rate": 2.129838369116483,
+   "m0_over_cw": [
+    0.49778351941920657,
+    0.4989103231368257,
+    0.49935316472662256
+   ]
+  },
+  {
+   "dx": 2.5,
+   "nodes": 1521,
+   "finite": false,
+   "seconds": 2.110757350921631,
+   "step_ps": 10.0,
+   "fastest_rate_per_ps": 0.7478288298840922,
+   "step_times_rate": 7.478288298840921,
+   "m0_over_cw": null
+  }
+ ],
+ "analytical": {
+  "rho": [
+   10.0,
+   15.0,
+   20.0,
+   25.0,
+   30.0
+  ],
+  "exact": [
+   0.0009602753073182631,
+   0.0001725983148526626,
+   3.935047367041706e-05,
+   1.0284154920242992e-05,
+   2.933685777535529e-06
+  ],
+  "meshes": [
+   {
+    "dx": 5.0,
+    "nodes": 4851,
+    "elements": 24000,
+    "seconds": 3.043814182281494,
+    "rel_err": [
+     -0.22470817522507236,
+     -0.32958804073064096,
+     -0.3540189544343598,
+     -0.3625039842106266,
+     -0.3722168668420093
+    ],
+    "max_abs_rel_err": 0.3722168668420093
+   },
+   {
+    "dx": 2.5,
+    "nodes": 35301,
+    "elements": 192000,
+    "seconds": 14.38861632347107,
+    "rel_err": [
+     -0.17609987886324086,
+     -0.16387629402394654,
+     -0.14734912453455962,
+     -0.13704277373649132,
+     -0.1315693520035719
+    ],
+    "max_abs_rel_err": 0.17609987886324086
+   },
+   {
+    "dx": 1.25,
+    "nodes": 269001,
+    "elements": 1536000,
+    "seconds": 383.29644227027893,
+    "rel_err": [
+     -0.10997972325916361,
+     -0.09024186488468311,
+     -0.07530332932467332,
+     -0.06545326433401033,
+     -0.05902437842317154
+    ],
+    "max_abs_rel_err": 0.10997972325916361
+   }
+  ]
+ },
+ "atlas_mesh": [
+  {
+   "max_nodes": 3000,
+   "nodes": 3000,
+   "elements": 14820,
+   "boundary_faces": 3720,
+   "deeper_than_5mm": 271,
+   "mask_volume_cm3": 1931.013
+  },
+  {
+   "max_nodes": 5000,
+   "nodes": 5000,
+   "elements": 24658,
+   "boundary_faces": 6568,
+   "deeper_than_5mm": 755,
+   "mask_volume_cm3": 1931.013
+  },
+  {
+   "max_nodes": 20000,
+   "nodes": 19965,
+   "elements": 96686,
+   "boundary_faces": 38978,
+   "deeper_than_5mm": 14002,
+   "mask_volume_cm3": 1931.013
+  }
+ ]
+}
